@@ -1,0 +1,8 @@
+[package]
+name = "binarize-workers"
+version = "0.1.0"
+edition = "2024"
+description = "Runs Bohemia Interactive's binarize.exe in parallel, one process per p3d, rtm and wrp"
+
+[dependencies]
+winreg = "0.55"
