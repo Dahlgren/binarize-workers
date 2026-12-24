@@ -14,25 +14,29 @@ pub struct Job {
     pub size: u64,
 }
 
-/// Returns one job per matching file, largest first so that a big file is not
-/// left running alone at the end.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub jobs: Vec<Job>,
+    /// Paths and patterns binarize would also pick up if run on the whole source.
+    pub others: Vec<PathBuf>,
+}
+
+/// Finds the files that match `wildcard`.
 pub fn find_jobs(
     source: &Path,
     destination: &Path,
     wildcard: Option<&str>,
     recurse: bool,
-) -> io::Result<Vec<Job>> {
-    let mut jobs = Vec::new();
+) -> io::Result<Found> {
+    let mut found = Found::default();
     if source.is_file() {
-        if is_match(source, wildcard) {
-            let size = fs::metadata(source)?.len();
-            jobs.push(Job {
-                file: source.into(),
-                out_dir: destination.into(),
-                size,
-            });
-        }
-        return Ok(jobs);
+        found.add(
+            source.into(),
+            destination,
+            fs::metadata(source)?.len(),
+            wildcard,
+        );
+        return Ok(found);
     }
 
     let walk = Walk {
@@ -41,9 +45,26 @@ pub fn find_jobs(
         wildcard,
         recurse,
     };
-    walk.visit(source, destination, &mut Vec::new(), &mut jobs)?;
-    jobs.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.file.cmp(&b.file)));
-    Ok(jobs)
+    walk.visit(source, destination, &mut Vec::new(), &mut found)?;
+    Ok(found)
+}
+
+impl Found {
+    fn add(&mut self, file: PathBuf, out_dir: &Path, size: u64, wildcard: Option<&str>) {
+        if !is_supported(&file) {
+            return;
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if wildcard.is_none_or(|w| wildcard_match(w, &name)) {
+            self.jobs.push(Job {
+                file,
+                out_dir: out_dir.into(),
+                size,
+            });
+        } else {
+            self.others.push(file);
+        }
+    }
 }
 
 struct Walk<'a> {
@@ -61,13 +82,14 @@ impl Walk<'_> {
         dir: &Path,
         out_dir: &Path,
         ancestors: &mut Vec<PathBuf>,
-        jobs: &mut Vec<Job>,
+        found: &mut Found,
     ) -> io::Result<()> {
         let with_path = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", dir.display()));
 
         let real = fs::canonicalize(dir).map_err(with_path)?;
         if ancestors.contains(&real) || (!ancestors.is_empty() && self.skip.as_ref() == Some(&real))
         {
+            found.others.push(dir.join("*"));
             return Ok(());
         }
         ancestors.push(real);
@@ -80,14 +102,10 @@ impl Walk<'_> {
             };
             if meta.is_dir() {
                 if self.recurse {
-                    self.visit(&path, &out_dir.join(entry.file_name()), ancestors, jobs)?;
+                    self.visit(&path, &out_dir.join(entry.file_name()), ancestors, found)?;
                 }
-            } else if is_match(&path, self.wildcard) {
-                jobs.push(Job {
-                    file: path,
-                    out_dir: out_dir.into(),
-                    size: meta.len(),
-                });
+            } else {
+                found.add(path, out_dir, meta.len(), self.wildcard);
             }
         }
         ancestors.pop();
@@ -95,12 +113,9 @@ impl Walk<'_> {
     }
 }
 
-fn is_match(path: &Path, wildcard: Option<&str>) -> bool {
-    let supported = path
-        .extension()
-        .is_some_and(|ext| EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)));
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    supported && wildcard.is_none_or(|w| wildcard_match(w, &name))
+fn is_supported(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)))
 }
 
 /// Case-insensitive match where `*` is any run of characters and `?` any single one.
@@ -172,6 +187,8 @@ mod tests {
 
         let found = |source: &Path, wildcard, recurse| -> Vec<(PathBuf, PathBuf)> {
             let jobs = find_jobs(source, &out, wildcard, recurse).unwrap();
+            let mut jobs = jobs.jobs;
+            jobs.sort_by_key(|job| std::cmp::Reverse(job.size));
             jobs.into_iter().map(|j| (j.file, j.out_dir)).collect()
         };
         let a = (src.join("a.P3D"), out.clone());

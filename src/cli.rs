@@ -7,7 +7,7 @@ const JOBS_VARIABLE: &str = "BINARIZE_WORKERS_JOBS";
 const BINARIZE_VARIABLE: &str = "BINARIZE_WORKERS_BINARIZE";
 
 pub const USAGE: &str = "\
-Runs binarize.exe in parallel, one process per .p3d, .rtm and .wrp file.
+Runs binarize.exe in parallel on the .p3d, .rtm and .wrp files in a folder.
 
 Usage:
 binarize-workers [--jobs=<n>] [--binarize=<exe>] [binarize options] source destination [wildcard]

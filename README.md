@@ -1,6 +1,6 @@
 # binarize-workers
 
-Runs Bohemia Interactive's `binarize.exe` in parallel, one process per `.p3d`, `.rtm` and `.wrp` file.
+Runs Bohemia Interactive's `binarize.exe` in parallel on the `.p3d`, `.rtm` and `.wrp` files in a folder.
 
 ## Usage
 
@@ -44,7 +44,10 @@ $env:BINARIZE_WORKERS_JOBS = 8
 - `-maxProcesses=<n>` applies to each binarize process, so it multiplies with `--jobs`.
 - With `-textures=<folder>`, each worker collects textures in a temporary folder next to `<folder>`, and these are merged at the end. Several binarize processes writing to one folder can fail to copy a texture without reporting an error. If the run is interrupted, a `binarize-workers-<pid>.tmp` folder may be left behind and can be deleted.
 - With `-texheader` (or `-texheaders`), binarize is run once for the whole source and no models are converted. It writes a single `texHeaders.bin` with texture paths relative to `source`, so run it as a second step, once per addon, with the addon root as `source`. `wildcard` has no effect on it.
-- Starting binarize takes a few tenths of a second per file, so folders of small models gain less than large ones.
+- Small files are converted in batches, as starting binarize takes up to a few seconds with `-addon=P:\`. Terrains and large files get a process of their own. If a batch fails, it is split in half and retried until the failing file is found.
+- Files binarize leaves out without an error, such as those in your own `-exclude` list, are reported as skipped.
+- Batches are not used if the source is a drive root or a file path contains non-ASCII characters.
+- binarize does not always produce the same bytes for the same model, with or without this wrapper, so comparing checksums between builds shows differences that are not real.
 
 ## Building
 
