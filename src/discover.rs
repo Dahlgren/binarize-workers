@@ -1,22 +1,26 @@
 //! Finds the files to binarize.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 const EXTENSIONS: [&str; 3] = ["p3d", "rtm", "wrp"];
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Job {
     pub file: PathBuf,
     /// Folder the converted file is written to.
     pub out_dir: PathBuf,
     pub size: u64,
+    /// Position in the order in which binarize visits files: subfolders come first.
+    pub order: usize,
 }
 
 #[derive(Debug, Default)]
 pub struct Found {
     pub jobs: Vec<Job>,
+    /// Models that are already binarized, which binarize can't read.
+    pub binarized: Vec<Job>,
     /// Paths and patterns binarize would also pick up if run on the whole source.
     pub others: Vec<PathBuf>,
 }
@@ -56,10 +60,16 @@ impl Found {
         }
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         if wildcard.is_none_or(|w| wildcard_match(w, &name)) {
-            self.jobs.push(Job {
+            let jobs = if is_binarized(&file) {
+                &mut self.binarized
+            } else {
+                &mut self.jobs
+            };
+            jobs.push(Job {
                 file,
                 out_dir: out_dir.into(),
                 size,
+                order: jobs.len(),
             });
         } else {
             self.others.push(file);
@@ -93,6 +103,7 @@ impl Walk<'_> {
             return Ok(());
         }
         ancestors.push(real);
+        let mut files = Vec::new();
         for entry in fs::read_dir(dir).map_err(with_path)? {
             let entry = entry.map_err(with_path)?;
             let path = entry.path();
@@ -105,12 +116,20 @@ impl Walk<'_> {
                     self.visit(&path, &out_dir.join(entry.file_name()), ancestors, found)?;
                 }
             } else {
-                found.add(path, out_dir, meta.len(), self.wildcard);
+                files.push((path, meta.len()));
             }
+        }
+        for (path, size) in files {
+            found.add(path, out_dir, size, self.wildcard);
         }
         ancestors.pop();
         Ok(())
     }
+}
+
+fn is_binarized(file: &Path) -> bool {
+    let mut magic = [0; 4];
+    fs::File::open(file).is_ok_and(|mut f| f.read_exact(&mut magic).is_ok()) && &magic == b"ODOL"
 }
 
 fn is_supported(path: &Path) -> bool {
@@ -119,7 +138,7 @@ fn is_supported(path: &Path) -> bool {
 }
 
 /// Case-insensitive match where `*` is any run of characters and `?` any single one.
-fn wildcard_match(pattern: &str, name: &str) -> bool {
+pub fn wildcard_match(pattern: &str, name: &str) -> bool {
     let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
     let name: Vec<char> = name.to_lowercase().chars().collect();
     let (mut p, mut n) = (0, 0);
@@ -184,6 +203,7 @@ mod tests {
         fs::write(src.join("sub/c.wrp"), "12").unwrap();
         fs::write(src.join("sub/d.paa"), "12").unwrap();
         fs::write(out.join("a.p3d"), "old output").unwrap();
+        fs::write(src.join("sub/e.p3d"), "ODOL...").unwrap();
 
         let found = |source: &Path, wildcard, recurse| -> Vec<(PathBuf, PathBuf)> {
             let jobs = find_jobs(source, &out, wildcard, recurse).unwrap();
@@ -198,11 +218,14 @@ mod tests {
         let top = found(&src, None, false);
         let rtm = found(&src, Some("*.rtm"), true);
         let single = found(&a.0, None, true);
+        let binarized = find_jobs(&src, &out, None, true).unwrap().binarized;
         fs::remove_dir_all(&root).unwrap();
 
         assert_eq!(all, [b.clone(), c, a.clone()]);
         assert_eq!(top, std::slice::from_ref(&a));
         assert_eq!(rtm, [b]);
         assert_eq!(single, [a]);
+        assert_eq!(binarized.len(), 1);
+        assert_eq!(binarized[0].file, src.join("sub").join("e.p3d"));
     }
 }
