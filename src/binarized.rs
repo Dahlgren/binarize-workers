@@ -1,5 +1,5 @@
-//! Models that are already binarized. binarize can't read these: it stops at a crash
-//! window, even with `-silent`. They are in their final form, so a copy will do.
+//! Models that are already binarized for Arma 3. binarize can't read these: it stops at a
+//! crash window, even with `-silent`. They are in their final form, so a copy will do.
 
 use std::ffi::OsString;
 use std::fs;

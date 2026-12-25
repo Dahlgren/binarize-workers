@@ -33,7 +33,8 @@ Environment variables, used when the option is not given:
 	BINARIZE_WORKERS_RTM_CONFIGS=<folder> same as --rtm-configs
 
 source is a folder or a single file. All options starting with a single dash are
-passed to every binarize process unchanged, except as described above.";
+passed to every binarize process unchanged, except as described above, and that
+-binpath is corrected if that folder has no bin\\config.bin or bin\\config.cpp.";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Cli {

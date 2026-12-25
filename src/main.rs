@@ -33,7 +33,11 @@ fn main() {
     }
     cli.source = clean_path(&cli.source);
     cli.destination = clean_path(&cli.destination);
-    match run(&cli) {
+    let result = find_binarize(cli.binarize.as_deref()).and_then(|exe| {
+        correct_binpath(&mut cli.options, &exe);
+        run(&exe, &cli)
+    });
+    match result {
         Ok(code) => process::exit(code),
         Err(e) => {
             eprintln!("error: {e}");
@@ -61,12 +65,10 @@ fn clean_path(path: &Path) -> PathBuf {
 }
 
 /// Returns the exit code: 0, or that of the first binarize process that failed.
-fn run(cli: &Cli) -> Result<i32, String> {
-    let exe = find_binarize(cli.binarize.as_deref())?;
-
+fn run(exe: &Path, cli: &Cli) -> Result<i32, String> {
     // Texture headers are collected into one file per run, so it can't be split up.
     if cli.is_texheader() {
-        return run_once(&exe, cli);
+        return run_once(exe, cli);
     }
 
     let recurse = !cli.has_flag("-norecurse");
@@ -82,7 +84,7 @@ fn run(cli: &Cli) -> Result<i32, String> {
         eprintln!("No p3d, rtm or wrp files found in {}", cli.source.display());
         // An addon without models can still have a stringtable for binarize to convert.
         return if cli.source.is_dir() {
-            run_once(&exe, cli)
+            run_once(exe, cli)
         } else {
             Ok(0)
         };
@@ -134,7 +136,7 @@ fn run(cli: &Cli) -> Result<i32, String> {
 
     let started = Instant::now();
     let pool = |staging, workers| Pool {
-        exe: &exe,
+        exe,
         cli,
         staging,
         exclude_lists: exclude_lists.as_ref(),
@@ -441,6 +443,7 @@ fn find_binarize(explicit: Option<&Path>) -> Result<PathBuf, String> {
                     "binarize.exe not found: start Arma 3 Tools once so it registers itself, \
                      or use --binarize=<exe>"
                 })?;
+            // Not binarize_x64.exe, which takes about a third longer to load configs.
             Path::new(&dir).join("binarize.exe")
         }
     };
@@ -451,9 +454,72 @@ fn find_binarize(explicit: Option<&Path>) -> Result<PathBuf, String> {
     }
 }
 
+/// Points `-binpath` at the folder of `exe` if the given one lacks binarize's own config.
+/// AddonBuilder always passes the folder of the program it runs, which is the wrapper's.
+fn correct_binpath(options: &mut [OsString], exe: &Path) {
+    let has_config = |folder: &Path| {
+        let bin = folder.join("bin");
+        bin.join("config.bin").is_file() || bin.join("config.cpp").is_file()
+    };
+    let Some(folder) = std::path::absolute(exe)
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .filter(|folder| has_config(folder))
+    else {
+        return;
+    };
+    for option in options {
+        let text = option.to_string_lossy();
+        if let Some((name, value)) = text.split_once('=')
+            && name.eq_ignore_ascii_case("-binpath")
+            && !has_config(Path::new(value))
+        {
+            let mut corrected = OsString::from("-binpath=");
+            corrected.push(&folder);
+            *option = corrected;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrects_binpath_without_config() {
+        let root = std::env::temp_dir().join(format!("binarize-workers-binpath-{}", process::id()));
+        for folder in ["tools", "other"] {
+            std::fs::create_dir_all(root.join(folder).join("bin")).unwrap();
+            std::fs::write(root.join(folder).join(r"bin\config.cpp"), "").unwrap();
+        }
+        // A bin folder of something else.
+        std::fs::create_dir_all(root.join(r"wrapper\bin")).unwrap();
+
+        let option = |name: &str, folder: &str| {
+            let mut option = OsString::from(name);
+            option.push(root.join(folder));
+            option
+        };
+        let corrected = |given: OsString, exe: &str| {
+            let mut options = [OsString::from("-always"), given];
+            correct_binpath(&mut options, &root.join(exe));
+            assert_eq!(options[0], "-always");
+            options[1].clone()
+        };
+        let exe = r"tools\binarize.exe";
+        let tools = option("-binpath=", "tools");
+        assert_eq!(corrected(option("-binpath=", "wrapper"), exe), tools);
+        assert_eq!(corrected(option("-binPath=", "missing"), exe), tools);
+        // Left alone: one that works, another option, and no config next to binarize.
+        for (given, exe) in [
+            (option("-binpath=", "other"), exe),
+            (option("-addon=", "wrapper"), exe),
+            (option("-binpath=", "wrapper"), r"empty\binarize.exe"),
+        ] {
+            assert_eq!(corrected(given.clone(), exe), given);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn cleans_paths() {

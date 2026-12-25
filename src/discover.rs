@@ -19,7 +19,7 @@ pub struct Job {
 #[derive(Debug, Default)]
 pub struct Found {
     pub jobs: Vec<Job>,
-    /// Models that are already binarized, which binarize can't read.
+    /// Models that are already binarized, in a version that binarize can't read.
     pub binarized: Vec<Job>,
     /// Paths and patterns binarize would also pick up if run on the whole source.
     pub others: Vec<PathBuf>,
@@ -127,9 +127,14 @@ impl Walk<'_> {
     }
 }
 
+/// Whether a model is already binarized, in a version that binarize can't read. It does
+/// convert old ones: 58 works and 73, that of Arma 3, does not. None in between were at
+/// hand to try, so those are left to binarize.
 fn is_binarized(file: &Path) -> bool {
-    let mut magic = [0; 4];
-    fs::File::open(file).is_ok_and(|mut f| f.read_exact(&mut magic).is_ok()) && &magic == b"ODOL"
+    let mut header = [0; 8];
+    fs::File::open(file).is_ok_and(|mut f| f.read_exact(&mut header).is_ok())
+        && header.starts_with(b"ODOL")
+        && u32::from_le_bytes([header[4], header[5], header[6], header[7]]) >= 73
 }
 
 fn is_supported(path: &Path) -> bool {
@@ -191,6 +196,23 @@ mod tests {
     }
 
     #[test]
+    fn only_recognizes_binarized_models_binarize_cannot_read() {
+        let file =
+            std::env::temp_dir().join(format!("binarize-workers-odol-{}.p3d", std::process::id()));
+        for (content, expected) in [
+            (&b"ODOL\x3a\0\0\0"[..], false), // 58
+            (b"ODOL\x49\0\0\0", true),       // 73
+            (b"ODOL\x4b\0\0\0", true),       // 75
+            (b"MLOD\x49\0\0\0", false),
+            (b"ODOL", false),
+        ] {
+            fs::write(&file, content).unwrap();
+            assert_eq!(is_binarized(&file), expected, "{content:?}");
+        }
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn finds_supported_files_and_mirrors_folders() {
         let root =
             std::env::temp_dir().join(format!("binarize-workers-test-{}", std::process::id()));
@@ -203,7 +225,7 @@ mod tests {
         fs::write(src.join("sub/c.wrp"), "12").unwrap();
         fs::write(src.join("sub/d.paa"), "12").unwrap();
         fs::write(out.join("a.p3d"), "old output").unwrap();
-        fs::write(src.join("sub/e.p3d"), "ODOL...").unwrap();
+        fs::write(src.join("sub/e.p3d"), b"ODOL\x49\0\0\0...").unwrap();
 
         let found = |source: &Path, wildcard, recurse| -> Vec<(PathBuf, PathBuf)> {
             let jobs = find_jobs(source, &out, wildcard, recurse).unwrap();

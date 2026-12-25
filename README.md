@@ -15,9 +15,10 @@ binarize-workers --jobs=16 -always -silent -addon=P:\my_mod -binpath=P:\ P:\my_m
 - `source` is a folder or a single file. Subfolders are included unless `-norecurse` is given, and are mirrored in `destination`.
 - `wildcard` limits which files are converted, for example `*.p3d`.
 - `--jobs` defaults to the number of logical CPUs. Lower it if large terrains run out of memory.
-- `--binarize` defaults to the `binarize.exe` registered by Arma 3 Tools. Point it at `binarize_x64.exe` to use the 64-bit version.
+- `--binarize` defaults to the `binarize.exe` registered by Arma 3 Tools. Point it at `binarize_x64.exe` to use the 64-bit version. Its output is the same, but it takes about a third longer to load configs, which mostly affects terrains.
 - `--skip-model-configs` is on by default: `-addon` is left out when converting `.p3d` files, and limited for `.rtm` files. Turn it off with `--skip-model-configs=0`. See [Skipping configs](#skipping-configs).
 - `--rtm-configs` is the folder with the skeletons that `.rtm` files need, as a full path or relative to the folder in `-addon`. It defaults to `a3\characters_f`.
+- `-binpath` is replaced with the folder of `binarize.exe` if the given folder has no `bin\config.bin` or `bin\config.cpp`.
 - Apart from that, options starting with a single dash go to every binarize process unchanged.
 
 The output of each process is printed in one piece when it finishes. The exit code is 0 if every file succeeded, otherwise that of the first process that failed; the remaining files are still converted.
@@ -35,11 +36,11 @@ These set the wrapper's own options where its command line is out of your contro
 
 ## AddonBuilder
 
-Copy `binarize-workers.exe` next to `binarize.exe`, since AddonBuilder looks for binarize's `bin` folder there, and keep its name. Then pass its full path to AddonBuilder:
+Pass the full path of `binarize-workers.exe` to AddonBuilder. It can be in any folder, but keep its name:
 
 ```powershell
 $env:BINARIZE_WORKERS_JOBS = 8
-& "<Arma 3 Tools>\AddonBuilder\AddonBuilder.exe" P:\my_mod P:\out -project=P:\ -temp=P:\temp -prefix=my_mod "-binarize=<Arma 3 Tools>\Binarize\binarize-workers.exe"
+& "<Arma 3 Tools>\AddonBuilder\AddonBuilder.exe" P:\my_mod P:\out -project=P:\ -temp=P:\temp -prefix=my_mod "-binarize=C:\tools\binarize-workers.exe"
 ```
 
 ## Skipping configs
@@ -62,7 +63,7 @@ The animations and models this was tried on came out the same this way, but that
 - With `-texheader` (or `-texheaders`), binarize is run once for the whole source and no models are converted. It writes a single `texHeaders.bin` with texture paths relative to `source`, so run it as a second step, once per addon, with the addon root as `source`. `wildcard` has no effect on it.
 - Small files are converted in batches, to save on starting binarize. Terrains and large files get a process of their own. If binarize crashes on a file, the rest of the batch is run again without it.
 - Terrains are converted after everything else, since binarize uses the converted models for them if they are in the `-textures` folder, as with AddonBuilder.
-- Models that are already binarized are copied unchanged, with a warning. binarize itself can't read them: it stops at a crash window, even with `-silent`. Textures that only these models use are not collected for `-textures`.
+- Models that are already binarized for Arma 3 (ODOL version 73 or later) are copied unchanged, with a warning. binarize itself can't read them: it stops at a crash window, even with `-silent`. Older versions are left to binarize, which can convert at least version 58. Textures that only these models use are not collected for `-textures`.
 - With `-addon=`, binarize is slow to start if it has to load all configs. It is then started at most once per worker, and less often if there is little to convert. By default this only applies to animations if there is no config in the `--rtm-configs` folder.
 - Textures that binarize found but did not write are listed as warnings at the end, for example if `<folder>` itself makes their path too long.
 - Files binarize leaves out without an error, such as those in your own `-exclude` list, are reported as skipped.
